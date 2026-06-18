@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Apache Logs Aggregator v2</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f4f6f9; color: #333; }
+        .container { max-width: 1050px; margin: 0 auto; background: white; padding: 25px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .section { margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eee; }
+        .hidden { display: none; }
+        .error { color: #d32f2f; background: #ffebee; padding: 12px; border-radius: 6px; }
+        .success { color: #388e3c; background: #e8f5e9; padding: 12px; border-radius: 6px; }
+        input, select, button { padding: 10px; margin: 6px 0; border-radius: 6px; border: 1px solid #ccc; width: 100%; box-sizing: border-box; }
+        button { background: #1976d2; color: white; border: none; cursor: pointer; font-weight: bold; }
+        button:hover { background: #1565c0; }
+        button:disabled { background: #9e9e9e; cursor: not-allowed; }
+        .progress-bar { height: 26px; background: #e0e0e0; border-radius: 13px; overflow: hidden; margin: 10px 0; }
+        .progress-fill { height: 100%; background: linear-gradient(90deg, #4caf50, #66bb6a); width: 0%; transition: width 0.5s ease; text-align: center; color: white; line-height: 26px; }
+        pre { background: #263238; color: #cddc39; padding: 16px; border-radius: 8px; max-height: 420px; overflow: auto; font-family: monospace; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h2>Apache Logs Aggregator v2</h2>
+
+    <div id="error-box" class="error hidden"></div>
+    <div id="success-box" class="success hidden"></div>
+
+    <div id="auth-section" class="section">
+        <h3>Авторизация</h3>
+        <form id="login-form">
+            <input type="text" id="username" value="admin" required>
+            <input type="password" id="password" value="admin123" required>
+            <button type="submit">Войти</button>
+        </form>
+    </div>
+
+    <div id="main-client" class="hidden">
+        <div class="section">
+            <h3>Поиск URL</h3>
+            <input type="text" id="keyword-search" placeholder="Введите ключевое слово" onkeyup="if(event.key==='Enter') searchUrls()">
+            <select id="url-select" size="7"></select>
+            <button id="download-btn">Скачать выбранный URL</button>
+        </div>
+
+        <div class="section">
+            <h3>Процесс загрузки</h3>
+            <div id="download-status">Готов к работе</div>
+            <div class="progress-bar"><div id="progress" class="progress-fill">0%</div></div>
+        </div>
+
+        <div class="section">
+            <h3>Загруженный контент</h3>
+            <button id="refresh-content">Обновить список</button>
+            <select id="content-select" size="7"></select>
+        </div>
+
+        <div class="section">
+            <h3>Просмотр контента</h3>
+            <div id="content-info" style="font-weight:bold; margin:8px 0;"></div>
+            <pre id="content-view">Выберите элемент из списка...</pre>
+        </div>
+    </div>
+</div>
+
+<script>
+const state = { isDownloading: false };
+
+const els = {
+    error: document.getElementById('error-box'),
+    success: document.getElementById('success-box'),
+    urlSelect: document.getElementById('url-select'),
+    contentSelect: document.getElementById('content-select'),
+    progress: document.getElementById('progress'),
+    status: document.getElementById('download-status'),
+    contentInfo: document.getElementById('content-info'),
+    contentView: document.getElementById('content-view')
+};
+
+function showMsg(type, text) {
+    const box = type === 'error' ? els.error : els.success;
+    box.textContent = text;
+    box.classList.remove('hidden');
+    setTimeout(() => box.classList.add('hidden'), 5000);
+}
+
+async function searchUrls() {
+    const kw = document.getElementById('keyword-search').value.trim();
+    try {
+        const res = await fetch(`/api/urls?keyword=${encodeURIComponent(kw)}`);
+        const data = await res.json();
+        els.urlSelect.innerHTML = '';
+        data.urls.forEach(u => els.urlSelect.add(new Option(u, u)));
+    } catch (e) {
+        showMsg('error', 'Ошибка поиска URL');
+    }
+}
+
+async function downloadSelected() {
+    if (state.isDownloading) return;
+    const url = els.urlSelect.value;
+    if (!url) return showMsg('error', 'Выберите URL');
+
+    state.isDownloading = true;
+    document.getElementById('download-btn').disabled = true;
+    els.status.textContent = 'Загрузка...';
+    els.progress.style.width = '20%';
+
+    try {
+        const form = new FormData();
+        form.append('url', url);
+        const res = await fetch('/api/download', { method: 'POST', body: form });
+        if (!res.ok) throw new Error('Ошибка загрузки');
+        const data = await res.json();
+        els.progress.style.width = '100%';
+        els.status.textContent = `Готово! Размер: ${data.size} байт`;
+        showMsg('success', 'Контент сохранён');
+        loadContentList();
+    } catch (e) {
+        els.progress.style.width = '0%';
+        els.status.textContent = 'Ошибка';
+        showMsg('error', e.message);
+    } finally {
+        state.isDownloading = false;
+        document.getElementById('download-btn').disabled = false;
+    }
+}
+
+async function loadContentList() {
+    try {
+        const res = await fetch('/api/content/list');
+        const data = await res.json();
+        els.contentSelect.innerHTML = '';
+        data.forEach(item => {
+            els.contentSelect.add(new Option(`[${item.id}] ${item.filename} (${item.size}B)`, item.id));
+        });
+    } catch (e) {
+        showMsg('error', 'Не удалось загрузить список');
+    }
+}
+
+async function showDetail() {
+    const id = els.contentSelect.value;
+    if (!id) return;
+    try {
+        const res = await fetch(`/api/content/${id}`);
+        const data = await res.json();
+        els.contentInfo.innerHTML = `<strong>URL:</strong> ${data.url}`;
+        els.contentView.textContent = data.content || 'Пустой контент';
+    } catch (e) {
+        showMsg('error', 'Ошибка загрузки контента');
+    }
+}
+
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = new FormData(e.target);
+    try {
+        const res = await fetch('/api/auth', { method: 'POST', body: form });
+        if (!res.ok) throw new Error('Неверные данные');
+        showMsg('success', 'Авторизация успешна');
+        document.getElementById('auth-section').classList.add('hidden');
+        document.getElementById('main-client').classList.remove('hidden');
+        searchUrls();
+        loadContentList();
+    } catch (err) {
+        showMsg('error', err.message);
+    }
+});
+
+document.getElementById('download-btn').addEventListener('click', downloadSelected);
+document.getElementById('refresh-content').addEventListener('click', loadContentList);
+els.contentSelect.addEventListener('change', showDetail);
+</script
